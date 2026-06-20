@@ -1,0 +1,30 @@
+{
+  "name": "hermes-oh-my-pi-mcp",
+  "version": "0.1.0",
+  "description": "Hermes-friendly MCP bridge for oh-my-pi (omp)",
+  "type": "module",
+  "bin": {
+    "hermes-oh-my-pi-mcp": "./src/index.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node ./src/index.js",
+    "doctor": "node ./src/index.js doctor",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.4",
+    "zod": "^3.24.1"
+  }
+}
