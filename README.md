@@ -112,6 +112,28 @@ If you want to point Hermes at a local checkout instead:
 }
 ```
 
+## Verified local setup
+
+On this machine, Hermes is actually connected to `oh-my-pi` and the MCP server is enabled.
+
+The working registration looks like this:
+
+```bash
+hermes mcp add oh-my-pi \
+  --command node \
+  --args /home/ubuntu/oh-my-pi-hermes-mcp/src/index.js \
+  --env OMP_BIN=/home/ubuntu/.local/share/mise/installs/node/24.16.0/lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js \
+  --env BUN_BIN=/home/ubuntu/.bun/bin/bun
+```
+
+That setup was verified with:
+
+```bash
+hermes mcp test oh-my-pi
+```
+
+If your machine uses different paths, keep the same shape but replace the absolute values with your own `OMP_BIN` and `BUN_BIN` locations.
+
 ## Suggested skill policy
 
 If you also want Hermes to *prefer* `omp` for coding requests, add a small skill that says:
