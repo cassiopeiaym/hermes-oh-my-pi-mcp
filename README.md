@@ -44,6 +44,12 @@ That guide covers:
 - example Hermes configuration
 - troubleshooting and usage policy
 
+## Release notes
+
+- [RELEASE_NOTES.md](RELEASE_NOTES.md)
+
+Use this file to see what changed in each published version.
+
 ## Requirements
 
 - Node.js 20+
