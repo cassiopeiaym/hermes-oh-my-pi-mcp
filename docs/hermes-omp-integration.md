@@ -1,191 +1,45 @@
-# Hermes + oh-my-pi(omp) 연동 가이드
+# Hermes에서 OMP로 코딩 작업 위임하기
 
-이 문서는 **Hermes 에이전트에서 `omp`를 어떻게 쓰는지**, 그리고 **스킬과 MCP 브리지가 각각 어떤 역할을 하는지**를 설명합니다.
+Hermes는 사용자 요청을 해석하고 작업을 위임한 뒤 결과를 검증합니다. MCP 브리지는 작업 디렉터리와 완료 기준을 OMP에 전달하고, OMP는 한 번의 실행으로 분석이나 수정을 수행합니다.
 
-## 1. 한 줄 결론
+## 연결
 
-가장 권장되는 구조는 다음입니다.
-
-```text
-사용자 → Hermes → MCP 브리지 → bun → omp → 결과 반환
-```
-
-즉:
-
-- **Hermes**: 요청을 해석하고 어떤 도구를 쓸지 판단하는 상위 오케스트레이터
-- **MCP 브리지**: `omp`를 실제로 호출하는 실행 통로
-- **omp**: 코드 생성/분석/수정 요청을 처리하는 외부 코딩 엔진
-- **스킬**: Hermes가 `omp`를 언제, 어떤 방식으로 쓰면 좋은지 기억하도록 돕는 정책 레이어
-
-## 2. 왜 MCP 브리지가 필요한가
-
-`omp`는 Hermes 내부 기능이 아니라 **외부 CLI 도구**이기 때문에, Hermes가 직접 내장 호출하는 것보다 **MCP 서버로 감싸는 방식**이 유지보수와 재배포에 유리합니다.
-
-### 장점
-
-1. **역할 분리**
-   - Hermes는 판단만
-   - MCP는 호출만
-   - `omp`는 작업만
-
-2. **공개 배포가 쉬움**
-   - 다른 Hermes 사용자도 같은 브리지를 설치하면 바로 사용 가능
-   - Hermes 본체를 수정하지 않아도 됨
-
-3. **런타임 차이를 흡수 가능**
-   - `omp`가 Bun shebang을 사용해도 브리지에서 처리 가능
-   - `OMP_BIN`, `BUN_BIN` 같은 경로 override도 브리지가 책임질 수 있음
-
-## 3. 스킬은 꼭 필요한가
-
-**필수는 아닙니다.**
-
-하지만 스킬을 추가하면 다음을 표준화할 수 있습니다.
-
-- 어떤 코딩 작업에서 `omp`를 우선 사용할지
-- 문제가 생기면 `doctor`부터 실행할지
-- `omp` 결과가 부족할 때 Hermes 기본 도구를 어떻게 보강할지
-
-### 권장 해석
-
-- **MCP = 실행 엔진**
-- **Skill = 사용 정책**
-
-즉, 스킬이 없어도 `omp`는 쓸 수 있지만, 스킬이 있으면 반복 설명이 줄어들고 팀/프로젝트 규칙을 고정하기 쉽습니다.
-
-## 4. 브리지에서 제공하는 도구
-
-이 저장소의 브리지는 기본적으로 아래 두 도구를 제공합니다.
-
-### `prompt`
-
-- `omp`를 one-shot 방식으로 실행합니다.
-- 코드 생성, 리팩토링, 분석, 질의응답에 사용합니다.
-- Hermes가 실제 코딩 작업을 맡기고 싶을 때 호출하는 메인 도구입니다.
-
-### `doctor`
-
-- 로컬 환경에서 `omp`와 `bun`이 정상인지 확인합니다.
-- 경로 문제, shebang 문제, 설치 누락을 빠르게 진단합니다.
-- `prompt`가 실패할 때 가장 먼저 확인할 도구입니다.
-
-## 5. 실제 호출 구조
-
-### 기본 흐름
-
-```text
-1) 사용자가 Hermes에게 코딩 요청
-2) Hermes가 요청 성격을 판단
-3) Hermes가 MCP의 prompt 또는 doctor 호출
-4) 브리지가 bun으로 omp 실행
-5) omp 출력 수집
-6) Hermes가 결과를 정리해서 사용자에게 응답
-```
-
-### 예시 1: 리팩토링 요청
-
-사용자:
-> 이 함수를 더 깔끔하게 리팩토링해줘
-
-흐름:
-
-1. Hermes가 코딩 작업으로 판단
-2. MCP `prompt` 호출
-3. `omp`가 리팩토링 제안 생성
-4. Hermes가 제안 결과를 정리해 전달
-
-### 예시 2: 실행 오류 진단
-
-사용자:
-> 왜 omp가 실행이 안 되지?
-
-흐름:
-
-1. Hermes가 환경 문제 가능성을 판단
-2. MCP `doctor` 호출
-3. `omp`/`bun` 설치 상태 및 경로 확인
-4. Hermes가 해결책 제시
-
-## 6. 추천 운영 원칙
-
-### 원칙 1: 실행은 MCP가 담당
-
-Hermes가 직접 `omp` 실행 로직을 들고 있는 대신, 브리지를 통해 호출합니다.
-
-### 원칙 2: 사용 습관은 스킬로 고정
-
-예를 들어 다음 규칙을 스킬로 둘 수 있습니다.
-
-- 코딩 요청이면 `omp` 먼저 고려
-- 오류가 있으면 `doctor` 먼저 실행
-- 복합 작업은 Hermes 기본 툴과 병행
-
-### 원칙 3: 문서는 GitHub에 같이 둔다
-
-이 저장소에는 다음이 함께 있어야 합니다.
-
-- 설치 방법
-- Hermes MCP 등록 방법
-- `prompt` / `doctor` 사용 예시
-- `omp`와 `bun` 관련 주의사항
-- 스킬을 붙일 때의 운영 방식
-
-## 7. Hermes 설정 예시
-
-아래는 개념 예시입니다. 실제 환경에 맞게 `hermes mcp add` 또는 설정 파일 방식을 사용하세요.
-
-### CLI 방식 예시
+[README의 설정 예시](../README.md#hermes-config-example)를 활성 Hermes 프로필에 적용합니다. `mcp_servers`에 브리지를 등록하고, `skills.external_dirs`에 저장소의 `skills` 디렉터리를 추가합니다. 서버 키는 `oh-my-pi`를 사용합니다.
 
 ```bash
-hermes mcp add oh-my-pi --command npx --args -y hermes-oh-my-pi-mcp
+hermes mcp test oh-my-pi
+hermes chat
 ```
 
-### 로컬 체크아웃 방식 예시
+첫 명령에서 `delegate_coding_task`와 `doctor`가 발견되는지 확인합니다. 새 채팅에서 사용자의 실제 작업을 요청하거나, `/omp-delegation`으로 스킬을 직접 불러올 수 있습니다.
 
-```bash
-hermes mcp add oh-my-pi --command node --args /absolute/path/to/hermes-oh-my-pi-mcp/src/index.js
+## 위임 요청 예시
+
+| 사용자 요청 | Hermes의 작업 |
+|---|---|
+| “`/work/example`에서 설정 파일을 찾고 읽는 경로를 추적해줘.” | `inspect`로 위임합니다. 관련 파일과 진입점을 요청하고 핵심 근거를 직접 확인합니다. |
+| “`/work/example`에서 빈 설정값 처리 오류를 고쳐줘.” | 기존 변경을 확인하고 `edit`로 위임합니다. 수정 후 diff와 관련 테스트를 확인합니다. |
+
+분석 위임의 MCP 인자 예시는 다음과 같습니다.
+
+```json
+{
+  "cwd": "/work/example",
+  "intent": "inspect",
+  "task": "Trace configuration loading and identify which file handles empty values.",
+  "acceptanceCriteria": "Cite the entry point and the function that applies defaults."
+}
 ```
 
-## 8. 추천 스킬 초안
+`inspect`는 OMP의 읽기·검색 도구를 사용합니다. `edit`은 파일 편집 도구를 추가합니다. 셸 명령과 테스트는 Hermes가 실행합니다. `cwd`는 MCP 서버가 접근할 수 있는 절대 경로이며 OMP는 MCP 서버 계정의 권한으로 실행됩니다.
 
-스킬이 필요하다면, 아래처럼 짧고 명확하게 작성하는 것이 좋습니다.
+## 오류가 발생했을 때
 
-### 스킬의 목적
+- **도구가 목록에 없음** — 활성 프로필의 MCP 설정과 `tools.include`를 확인합니다. `hermes mcp test oh-my-pi`로 연결을 확인한 뒤 새 채팅을 엽니다.
+- **`omp_unavailable`** — `doctor`를 호출해 OMP 실행 경로를 확인합니다. Bun이 필요한 설치라면 `BUN_BIN`에 실제 실행 파일의 절대 경로를 지정합니다.
+- **`invalid_workspace`** — Hermes의 터미널과 MCP 서버가 같은 체크아웃을 볼 수 있는지 확인합니다.
+- **`omp_failed`** — 반환된 메시지에서 실행 또는 모델 오류를 확인합니다. `doctor`는 실행기만 확인하므로 모델 인증이나 모델 설정은 별도로 확인합니다.
+- **`workspaceNeedsReview: true`** — 파일 수정 중 중단됐을 수 있습니다. 현재 상태와 diff를 먼저 확인하고 남은 작업만 이어갑니다.
+- **`timeout`** — 필요한 경우 `OMP_TIMEOUT_MS`를 조정합니다. Hermes의 `timeout`은 초 단위이며 브리지의 제한보다 몇 초 길게 설정합니다.
 
-- Hermes가 코딩 요청을 받았을 때 `omp`를 우선 고려하게 함
-- `doctor`를 진단 절차에 포함함
-- `omp` 결과를 Hermes가 보완 설명하는 기준을 제공함
-
-### 스킬 예시 정책
-
-1. 코드 작성/수정/리팩토링/분석 요청이 오면 `omp` 사용 가능성을 먼저 검토한다.
-2. 환경이나 실행 문제가 의심되면 `doctor`를 먼저 실행한다.
-3. `omp` 결과가 충분하면 그 결과를 바탕으로 답한다.
-4. 결과가 불완전하면 Hermes 기본 도구로 보강한다.
-
-## 9. 자주 보는 문제
-
-### `bun: No such file or directory`
-
-- Bun이 없거나 PATH에 없을 때 발생할 수 있습니다.
-- `doctor`를 실행해 확인하세요.
-- 필요하면 `BUN_BIN`을 지정하세요.
-
-### `omp`를 찾지 못함
-
-- `omp`가 PATH에 없을 수 있습니다.
-- `OMP_BIN`을 지정해 주세요.
-
-### Hermes가 `omp`를 자동으로 안 씀
-
-- 정상입니다.
-- Hermes는 기본적으로 상위 판단자이고, `omp` 사용 여부는 MCP 등록과 스킬 정책에 따라 달라집니다.
-
-## 10. 최종 정리
-
-이 구조의 핵심은 다음 한 문장으로 요약됩니다.
-
-> **Hermes는 판단하고, MCP는 호출하고, omp는 코딩을 수행한다. 스킬은 그 습관을 고정한다.**
-
-즉, 이 저장소는 단순한 래퍼가 아니라,
-**Hermes 사용자들이 `omp`를 안정적으로 쓰도록 돕는 공개형 연동 패키지**입니다.
+원시 응답이 필요한 MCP 클라이언트는 기존 `prompt` 도구에서 `mode: "text"` 또는 `mode: "json"`을 선택할 수 있습니다.

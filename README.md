@@ -1,48 +1,12 @@
 # hermes-oh-my-pi-mcp
 
-A tiny Hermes-friendly bridge for [oh-my-pi / omp](https://omp.sh/).
+A bridge for delegating repository analysis, reviews, and requested code changes from Hermes Agent to [oh-my-pi / omp](https://omp.sh/). Hermes picks the task, sends the working directory and acceptance criteria, then verifies the result.
 
-This repository now includes both the working MCP bridge and the full integration explanation for GitHub readers.
+## MCP tools
 
-## What this repo provides
-
-It exposes two MCP tools:
-
-- `prompt` — run `omp` in one-shot mode and return the output
-- `doctor` — verify `omp` and `bun` are available locally
-
-## Why this exists
-
-Hermes works well with MCP, plugins, and custom tools. oh-my-pi already provides a strong CLI/runtime, so this bridge lets Hermes users call it without reimplementing the agent stack.
-
-The recommended operating model is:
-
-```text
-User → Hermes → MCP bridge → bun → omp → result
-```
-
-### Hermes vs MCP vs Skill
-
-- **Hermes**: decides what to do
-- **MCP bridge**: actually calls `omp`
-- **omp**: performs the coding task
-- **Skill**: teaches Hermes when to prefer `omp` and how to fall back when needed
-
-In other words, the skill is helpful but optional; the MCP bridge is the execution layer.
-
-## Detailed integration guide
-
-See the full explanation here:
-
-- [docs/hermes-omp-integration.md](docs/hermes-omp-integration.md)
-
-That guide covers:
-
-- call structure
-- why MCP is the right wrapper
-- when a skill helps
-- example Hermes configuration
-- troubleshooting and usage policy
+- `delegate_coding_task` runs a scoped OMP task with an absolute `cwd`, `task`, `acceptanceCriteria`, and `intent`. Use `inspect` for analysis and review, or `edit` when the user has requested changes.
+- `doctor` verifies that the configured OMP launcher runs.
+- `prompt` remains available to MCP clients that want raw one-shot text or JSONL output.
 
 ## Release notes
 
@@ -53,8 +17,8 @@ Use this file to see what changed in each published version.
 ## Requirements
 
 - Node.js 20+
-- `omp` installed and on `PATH`
-- `bun` installed and on `PATH` because `omp` is Bun-based
+- An executable `omp` on `PATH` or an absolute `OMP_BIN` path
+- Bun on `PATH` for the npm installation of `omp`. Set `BUN_BIN` to an absolute path to use Bun explicitly for that install. Omit `BUN_BIN` for a standalone OMP binary.
 
 ## Install oh-my-pi
 
@@ -62,91 +26,57 @@ Use this file to see what changed in each published version.
 npm install -g @oh-my-pi/pi-coding-agent
 ```
 
-If the `omp` binary fails with `bun: No such file or directory`, install Bun 1.3.14+ and retry.
+See the [OMP quickstart](https://omp.sh/docs/quickstart) for other installation methods and model provider setup.
 
-## Local development
+## Install the bridge from GitHub
 
 ```bash
-npm install
+git clone https://github.com/cassiopeiaym/hermes-oh-my-pi-mcp.git
+cd hermes-oh-my-pi-mcp
+npm ci
 npm test
 npm run doctor
 ```
 
-## Run as an MCP server
-
-```bash
-npx hermes-oh-my-pi-mcp
-```
-
-Or from source:
-
-```bash
-node ./src/index.js
-```
-
 ## Hermes config example
 
-Add this to Hermes MCP config:
+Merge these entries into `~/.hermes/config.yaml` for your active profile. Keep the server key `oh-my-pi` so the bundled skill can match the tool name. Use absolute paths for your installation. [Hermes MCP configuration](https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp) · [Hermes external skill directories](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills#external-skill-directories)
 
-```json
-{
-  "mcpServers": {
-    "oh-my-pi": {
-      "command": "npx",
-      "args": ["-y", "hermes-oh-my-pi-mcp"]
-    }
-  }
-}
+```yaml
+mcp_servers:
+  oh-my-pi:
+    command: /absolute/path/to/node
+    args: [/absolute/path/to/hermes-oh-my-pi-mcp/src/index.js]
+    timeout: 130
+    tools:
+      include: [delegate_coding_task, doctor]
+    env:
+      OMP_BIN: /absolute/path/to/omp
+      BUN_BIN: /absolute/path/to/bun  # For an npm-installed omp when Bun is outside PATH
+
+skills:
+  external_dirs:
+    - /absolute/path/to/hermes-oh-my-pi-mcp/skills
 ```
 
-If you want to point Hermes at a local checkout instead:
-
-```json
-{
-  "mcpServers": {
-    "oh-my-pi": {
-      "command": "node",
-      "args": ["/absolute/path/to/hermes-oh-my-pi-mcp/src/index.js"]
-    }
-  }
-}
-```
-
-## Verified local setup
-
-On this machine, Hermes is actually connected to `oh-my-pi` and the MCP server is enabled.
-
-The working registration looks like this:
-
-```bash
-hermes mcp add oh-my-pi \
-  --command node \
-  --args /home/ubuntu/oh-my-pi-hermes-mcp/src/index.js \
-  --env OMP_BIN=/home/ubuntu/.local/share/mise/installs/node/24.16.0/lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js \
-  --env BUN_BIN=/home/ubuntu/.bun/bin/bun
-```
-
-That setup was verified with:
+Check the MCP connection, then start a new Hermes chat to load the skill.
 
 ```bash
 hermes mcp test oh-my-pi
+hermes chat
 ```
 
-If your machine uses different paths, keep the same shape but replace the absolute values with your own `OMP_BIN` and `BUN_BIN` locations.
+Try asking Hermes to “Trace how configuration is loaded in `/path/to/repo` and cite the entry points” or “Update the validation function and its tests in `/path/to/repo`.” The skill tells Hermes when to delegate, how to select `inspect` or `edit`, and which evidence to check before reporting back. Use `/omp-delegation` to load the skill explicitly.
 
-## Suggested skill policy
+With Tool Search enabled, Hermes can load the delegation tool's schema with `tool_describe` and invoke it through `tool_call`. [Hermes Tool Search](https://hermes-agent.nousresearch.com/docs/user-guide/features/tool-search)
 
-If you also want Hermes to *prefer* `omp` for coding requests, add a small skill that says:
+OMP needs a configured model and provider. Set `OMP_MODEL` under the server's `env` to pin a model for delegation. If the provider uses an environment variable for its credential, configure it under the same `env` block. `cwd` must refer to the same checkout that Hermes can inspect through its terminal tools.
 
-1. Code generation / refactoring / analysis requests should consider `omp` first.
-2. If the environment looks broken, run `doctor` first.
-3. If `omp` output is insufficient, Hermes should supplement it with its own reasoning and tools.
+## Verification and recovery
 
-That skill is not required for the bridge to work; it just makes the usage pattern consistent.
+- `inspect` exposes OMP's read and search tools. `edit` also exposes its file-editing tools. Hermes runs the relevant tests and checks the diff using its own tools.
+- `doctor` checks the launcher. A real delegation also checks the model connection.
+- If an edit fails and returns `workspaceNeedsReview: true`, inspect the checkout and preserve partial changes before continuing.
+- Each run has a 120-second default deadline and a 4 MiB cap per captured stream. Set `OMP_TIMEOUT_MS` under `env` to change the deadline. Keep Hermes' `timeout` in seconds slightly above the bridge deadline. The delegation report is capped at 12,000 characters and marks a truncated response.
 
-## Notes
-
-- The bridge runs `omp` in a one-shot JSON-friendly mode and returns the text response.
-- Set `OMP_BIN` if your binary is not just `omp`.
-- Set `BUN_BIN` if Bun is installed somewhere custom.
-- The long-form architecture and usage notes live in `docs/hermes-omp-integration.md`.
+See the [Hermes–OMP integration guide](docs/hermes-omp-integration.md) for examples and troubleshooting.
