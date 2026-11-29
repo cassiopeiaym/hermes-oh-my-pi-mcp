@@ -79,4 +79,4 @@ OMP needs a configured model and provider. Set `OMP_MODEL` under the server's `e
 - If an edit fails and returns `workspaceNeedsReview: true`, inspect the checkout and preserve partial changes before continuing.
 - Each run has a 120-second default deadline and a 4 MiB cap per captured stream. Set `OMP_TIMEOUT_MS` under `env` to change the deadline. Keep Hermes' `timeout` in seconds slightly above the bridge deadline. The delegation report is capped at 12,000 characters and marks a truncated response.
 
-See the [Hermes–OMP integration guide](docs/hermes-omp-integration.md) for examples and troubleshooting.
+See the [Hermes–OMP integration guide](docs/hermes-omp-integration.md) for MCP request examples and troubleshooting.
