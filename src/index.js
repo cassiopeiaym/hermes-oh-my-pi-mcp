@@ -1,79 +1,69 @@
 #!/usr/bin/env node
+import { createRequire } from 'node:module';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { buildOmpArgs, doctor as runDoctor, normalizeCwd, resolveOmpBinary, resolveRunnerBinary, runCommand, safeParseJson } from './lib.js';
+import { delegateCodingTask } from './delegation.js';
+import { buildOmpArgs, doctor as runDoctor, normalizeCwd, ompExitMessage, promptTimeout, runOmp } from './lib.js';
 
-const server = new McpServer({
-  name: 'hermes-oh-my-pi-mcp',
-  version: '0.1.0',
-});
+const { name, version } = createRequire(import.meta.url)('../package.json');
+const server = new McpServer({ name, version });
 
-server.tool(
-  'prompt',
-  'Run oh-my-pi (omp) in one-shot mode and return the result as text or JSON.',
-  {
-    prompt: z.string().min(1),
-    cwd: z.string().optional(),
-    model: z.string().optional(),
-    provider: z.string().optional(),
-    profile: z.string().optional(),
-    noSession: z.boolean().optional(),
-    mode: z.enum(['text', 'json']).optional(),
+server.registerTool('delegate_coding_task', {
+  description: 'Delegate a scoped repository analysis, code review, or requested code edit to oh-my-pi. Use for work spanning multiple files. Returns a short report for the caller to verify.',
+  inputSchema: {
+    cwd: z.string().min(1).describe('Absolute path to the workspace on the MCP server host'),
+    intent: z.enum(['inspect', 'edit']).describe('Use inspect for analysis or review. Use edit when the user requests changes.'),
+    task: z.string().trim().min(1).describe('Give the goal, relevant files, and scope of this task'),
+    acceptanceCriteria: z.string().trim().min(1).describe('Describe the evidence or observable result required to complete the task'),
   },
-  async (input) => {
-    const ompBinary = resolveOmpBinary();
-    const runner = resolveRunnerBinary();
-    const cwd = normalizeCwd(input.cwd);
-    const args = buildOmpArgs({
-      prompt: input.prompt,
-      cwd,
-      model: input.model,
-      provider: input.provider,
-      profile: input.profile,
-      noSession: input.noSession,
-      mode: input.mode ?? 'json',
-    });
+}, delegateCodingTask);
 
-    const result = await runCommand(runner, [ompBinary, ...args], { cwd });
+server.registerTool(
+  'prompt',
+  {
+    description: 'Run oh-my-pi (omp) once and return the final text or a newline-delimited JSON event stream (default).',
+    inputSchema: {
+      prompt: z.string().refine(value => value.trim().length > 0, 'Prompt must contain text'),
+      cwd: z.string().optional(),
+      model: z.string().optional(),
+      provider: z.string().optional(),
+      profile: z.string().optional(),
+      noSession: z.boolean().optional(),
+      mode: z.enum(['text', 'json']).optional(),
+    },
+  },
+  async (input, { signal }) => {
+    const cwd = normalizeCwd(input.cwd);
+    const result = await runOmp(buildOmpArgs({ ...input, cwd }), {
+      cwd,
+      input: input.prompt,
+      signal,
+      timeout: promptTimeout(),
+    });
     if (result.code !== 0) {
-      throw new Error(`omp exited with code ${result.code}: ${result.stderr.trim() || result.stdout.trim() || 'no output'}`);
+      throw new Error(ompExitMessage(result));
     }
 
-    const raw = (result.stdout || '').trim();
-    const parsed = safeParseJson(raw);
-    const text = parsed ? JSON.stringify(parsed, null, 2) : raw || '(empty response)';
-
     return {
-      content: [
-        { type: 'text', text },
-      ],
+      content: [{ type: 'text', text: result.stdout.trim() || '(empty response)' }],
     };
   }
 );
 
-server.tool(
+server.registerTool(
   'doctor',
-  'Check whether the local oh-my-pi and bun runtime are available.',
-  {},
-  async () => {
-    const checks = await runDoctor();
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({ checks }, null, 2),
-        },
-      ],
-    };
+  { description: 'Check whether the configured oh-my-pi launcher runs.' },
+  async ({ signal }) => {
+    const checks = await runDoctor(signal);
+    return { content: [{ type: 'text', text: JSON.stringify({ checks }, null, 2) }] };
   }
 );
 
 if (process.argv[2] === 'doctor' || process.argv.includes('--doctor')) {
   const checks = await runDoctor();
   console.log(JSON.stringify({ checks }, null, 2));
-  process.exit(checks.every((c) => c.ok) ? 0 : 1);
+  process.exitCode = checks.every(c => c.ok) ? 0 : 1;
+} else {
+  await server.connect(new StdioServerTransport());
 }
-
-const transport = new StdioServerTransport();
-await server.connect(transport);
